@@ -54,6 +54,7 @@ class AbstractRelation
     # Note to subclass implementations: the raw term should not be passed to
     # OpenSearch. Use {sanitize}.
     @query            = nil # Hash<Symbol,String> Hash with :fields and :term keys
+    @preload_associations = []
     @search_after     = nil
     @start            = 0
 
@@ -179,6 +180,17 @@ class AbstractRelation
   #
   def metadata_profile(profile)
     @metadata_profile = profile
+    self
+  end
+
+  ##
+  # Preloads associations on ActiveRecord instances returned by the search.
+  #
+  # @param associations [Array<Symbol,Hash>]
+  # @return [self]
+  #
+  def preload(*associations)
+    @preload_associations = associations
     self
   end
 
@@ -479,7 +491,8 @@ class AbstractRelation
     if results.map{ |h| h[:class] }.uniq.length > 1
       @result_instances = results.map do |h|
         q = h[:class].where(id: h[:id]).limit(1)
-        q = q.includes(:elements) if h[:class] == Item
+        associations = preload_associations_for(h[:class])
+        q = q.includes(*associations) if associations.any?
         q.first
       end
     # If not, we can load results more efficiently.
@@ -489,9 +502,8 @@ class AbstractRelation
       @result_instances = class_.
         where(id: ids).
         in_order_of(:id, ids)
-      if class_ == Item
-        @result_instances = @result_instances.includes(:elements)
-      end
+      associations = preload_associations_for(class_)
+      @result_instances = @result_instances.includes(*associations) if associations.any?
     end
     @result_instances
   end
@@ -513,6 +525,18 @@ class AbstractRelation
 
 
   protected
+
+  def preload_associations_for(class_)
+    associations = @preload_associations.dup
+    has_elements = associations.any? do |association|
+      association == :elements ||
+        (association.is_a?(Hash) && association.key?(:elements))
+    end
+    if class_ == Item && !has_elements
+      associations.unshift(:elements)
+    end
+    associations.uniq
+  end
 
   def add_facet_filter_string(str)
     parts = str.split(":")
