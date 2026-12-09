@@ -174,6 +174,11 @@ class OaiPmhController < ApplicationController
 
   def do_list_records
     fetch_results_for_list_identifiers_or_records
+    @results.preload(:handle,
+                     :events,
+                     :primary_collection,
+                     :collections,
+                     elements: :registered_element)
     "list_records"
   end
 
