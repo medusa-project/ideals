@@ -365,9 +365,21 @@ class OaiPmhControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "ListRecords supports native" do
+    registered_element_queries = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*args|
+      payload = args.last
+      if payload[:sql].match?(/\bFROM\s+"?registered_elements"?/i)
+        registered_element_queries << payload[:sql]
+      end
+    end
+
     get "/oai-pmh", params: { verb: "ListRecords", metadataPrefix: "native" }
+
     assert_select "ListRecords > record > header > identifier",
                   @valid_identifier
+    assert_equal 1, registered_element_queries.length
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
   end
 
   test "ListRecords supports oai_dc" do
