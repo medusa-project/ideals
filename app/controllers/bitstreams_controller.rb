@@ -192,7 +192,8 @@ class BitstreamsController < ApplicationController
       format.zip do
         bitstreams = policy_scope(@item.bitstreams,
                                   owning_item:        @item,
-                                  policy_scope_class: BitstreamPolicy::Scope)
+                                  policy_scope_class: BitstreamPolicy::Scope).
+          select { |bitstream| policy(bitstream).download? }
         if bitstreams.any?
           bitstreams.each do |bs|
             bs.add_download(user: current_user)
