@@ -1,4 +1,5 @@
 require 'test_helper'
+require 'minitest/mock'
 
 class BitstreamsControllerTest < ActionDispatch::IntegrationTest
 
@@ -308,6 +309,67 @@ class BitstreamsControllerTest < ActionDispatch::IntegrationTest
     item = items(:southwest_unit1_collection1_item1)
     get item_bitstreams_path(item, format: :zip)
     assert_response 302
+  end
+
+  test "index() only queues individually downloadable files for anonymous and ordinary users" do
+    item       = items(:southwest_unit1_collection1_item1)
+    public_bs  = bitstreams(:southwest_unit1_collection1_item1_approved)
+    private_bs = bitstreams(:southwest_unit1_collection1_item1_role_limited)
+
+    [nil, users(:southwest)].each do |user|
+      log_in_as(user) if user
+      queued_bitstreams = nil
+      enqueue = ->(**args) { queued_bitstreams = args[:bitstreams] }
+
+      ZipBitstreamsJob.stub(:perform_later, enqueue) do
+        get item_bitstreams_path(item, format: :zip)
+      end
+
+      assert_response :redirect
+      assert_includes queued_bitstreams, public_bs
+      assert_not_includes queued_bitstreams, private_bs
+    end
+    assert_equal 2, public_bs.reload.download_count
+    assert_equal 0, private_bs.reload.download_count
+  end
+
+  test "index() excludes download-embargoed files for anonymous and ordinary users" do
+    item = items(:southwest_unit1_collection1_embargoed)
+    embargoes(:southwest_unit1_collection1_embargoed_all_access).
+      update_column(:expires_at, 1.day.ago)
+
+    [nil, users(:southwest)].each do |user|
+      log_in_as(user) if user
+      assert_no_difference "Download.count" do
+        get item_bitstreams_path(item, format: :zip)
+      end
+      assert_response :no_content
+    end
+  end
+
+  test "index() excludes files restricted to another network" do
+    item = items(:southwest_unit1_collection1_item1)
+    item.bitstream_authorizations.create!(user_group: user_groups(:southwest_unused))
+
+    assert_no_difference "Download.count" do
+      get item_bitstreams_path(item, format: :zip)
+    end
+    assert_response :no_content
+  end
+
+  test "index() allows system administrators to download embargoed files" do
+    log_in_as(users(:southwest_sysadmin))
+    item = items(:southwest_unit1_collection1_embargoed)
+    bitstream = bitstreams(:southwest_unit1_collection1_embargoed_1)
+    queued_bitstreams = nil
+    enqueue = ->(**args) { queued_bitstreams = args[:bitstreams] }
+
+    ZipBitstreamsJob.stub(:perform_later, enqueue) do
+      get item_bitstreams_path(item, format: :zip)
+    end
+
+    assert_response :redirect
+    assert_includes queued_bitstreams, bitstream
   end
 
   test "index() ascribes a download event to all downloaded bitstreams" do
